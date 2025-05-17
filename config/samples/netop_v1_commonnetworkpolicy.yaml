@@ -1,0 +1,51 @@
+apiVersion: netop.chriswhite199/v1
+kind: CommonNetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/name: network-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: commonnetworkpolicy-sample
+spec:
+  excludeNamespaces:
+    - kube-system
+    - kube-public
+    - kube-node-lease
+    - local-path-storage
+  namePrefix: sample
+  policySpec:
+    podSelector:
+      matchLabels:
+        app: sample
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app: sample
+        ports:
+          - protocol: TCP
+            port: 80
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                name: sample
+        ports:
+          - protocol: TCP
+            port: 80
+    egress:
+      - to:
+          - podSelector:
+              matchLabels:
+                app: sample
+        ports:
+          - protocol: TCP
+            port: 80
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                name: sample
+        ports:
+          - protocol: TCP
+            port: 80
+    policyTypes:
+      - Ingress
+      - Egress

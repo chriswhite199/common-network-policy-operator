@@ -1,0 +1,4 @@
+## Append samples of your project ##
+resources:
+- netop_v1_commonnetworkpolicy.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples

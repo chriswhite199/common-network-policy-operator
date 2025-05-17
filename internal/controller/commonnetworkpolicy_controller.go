@@ -30,6 +30,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -161,18 +162,25 @@ func (r *CommonNetworkPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error
 		For(&netopv1.CommonNetworkPolicy{}).
 		Owns(&networkingv1.NetworkPolicy{}).
 		Named("commonnetworkpolicy").
-		// Watches(
-		// 	&source.Kind{Type: &corev1.Namespace{}}, // Watch namespace changes
-		// 	handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-		// 		return []reconcile.Request{
-		// 			{
-		// 				NamespacedName: types.NamespacedName{
-		// 					Name:      "backupbusybox",    // Reconcile the associated BackupBusybox resource
-		// 					Namespace: obj.GetNamespace(), // Use the namespace of the changed Busybox
-		// 				},
-		// 			},
-		// 		}
-		// 	}),
-		// ).
+		Watches(
+			&corev1.Namespace{},
+			handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+				// List all CommonNetworkPolicy resources and enqueue a reconcile request for each
+				var requests []reconcile.Request
+				cnpList := &netopv1.CommonNetworkPolicyList{}
+				if err := mgr.GetClient().List(ctx, cnpList); err != nil {
+					return requests
+				}
+				for _, cnp := range cnpList.Items {
+					requests = append(requests, reconcile.Request{
+						NamespacedName: types.NamespacedName{
+							Name:      cnp.Name,
+							Namespace: cnp.Namespace,
+						},
+					})
+				}
+				return requests
+			}),
+		).
 		Complete(r)
 }

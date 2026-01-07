@@ -6,11 +6,9 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: commonnetworkpolicy-sample
 spec:
-  excludeNamespaces:
-    - kube-system
-    - kube-public
-    - kube-node-lease
-    - local-path-storage
+  namespaceSelector:
+    matchLabels:
+      cnp: sample
   namePrefix: sample
   policySpec:
     podSelector:

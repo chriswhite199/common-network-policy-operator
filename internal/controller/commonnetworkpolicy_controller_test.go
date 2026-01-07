@@ -25,6 +25,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	corev1 "k8s.io/api/core/v1"
+	v1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	netopv1 "chriswhite199/k8snetop/api/v1"
@@ -37,21 +39,49 @@ var _ = Describe("CommonNetworkPolicy Controller", func() {
 		ctx := context.Background()
 
 		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: "default", // TODO(user):Modify as needed
+			Name: resourceName,
 		}
 		commonnetworkpolicy := &netopv1.CommonNetworkPolicy{}
 
 		BeforeEach(func() {
 			By("creating the custom resource for the Kind CommonNetworkPolicy")
+
+			createNs := func(name string, labels map[string]string) {
+				ns := &corev1.Namespace{}
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: name}, ns)
+				if err != nil && errors.IsNotFound(err) {
+					ns.ObjectMeta = metav1.ObjectMeta{
+						Name:   name,
+						Labels: labels,
+					}
+					Expect((k8sClient.Create(ctx, ns))).To(Succeed())
+				} else {
+					ns.ObjectMeta.Labels = labels
+					Expect(k8sClient.Update(ctx, ns)).To(Succeed())
+				}
+			}
+
+			createNs("ns1", map[string]string{"common": "yes"})
+			createNs("ns2", map[string]string{"common": "no"})
+
 			err := k8sClient.Get(ctx, typeNamespacedName, commonnetworkpolicy)
 			if err != nil && errors.IsNotFound(err) {
 				resource := &netopv1.CommonNetworkPolicy{
 					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: "default",
+						Name: resourceName,
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: netopv1.CommonNetworkPolicySpec{
+						NamePrefix: "test",
+						NamespaceSelector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{"common": "yes"},
+						},
+						PolicySpec: v1.NetworkPolicySpec{
+							PodSelector: metav1.LabelSelector{
+								MatchLabels: map[string]string{"app": "test"},
+							},
+							Ingress: []v1.NetworkPolicyIngressRule{},
+						},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
@@ -66,6 +96,7 @@ var _ = Describe("CommonNetworkPolicy Controller", func() {
 			By("Cleanup the specific resource instance CommonNetworkPolicy")
 			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 		})
+
 		It("should successfully reconcile the resource", func() {
 			By("Reconciling the created resource")
 			controllerReconciler := &CommonNetworkPolicyReconciler{

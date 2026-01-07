@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"reflect"
 
@@ -25,6 +26,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -60,7 +62,6 @@ type CommonNetworkPolicyReconciler struct {
 func (r *CommonNetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := logf.FromContext(context.TODO())
 
-	// TODO(user): your logic here
 	logger.Info("Reconciling CommonNetworkPolicy", "name", req.Name, "namespace", req.Namespace)
 
 	// Fetch the CommonNetworkPolicy instance
@@ -69,27 +70,27 @@ func (r *CommonNetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.
 		logger.Error(err, "unable to fetch CommonNetworkPolicy")
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	logger.Info("Fetched CommonNetworkPolicy", "name", cnp.Name, "excNs", cnp.Spec.ExcludeNamespaces)
 
-	// Compile list of all namespaces and remove those excluded by the spec
-	allNamespaces := &corev1.NamespaceList{}
-	if err := r.List(ctx, allNamespaces); err != nil {
+	nsSelectorMap, err := metav1.LabelSelectorAsMap(cnp.Spec.NamespaceSelector)
+	if err != nil {
+		logger.Error(err, "unable to convert label selector to map")
+		return ctrl.Result{}, err
+	}
+	nsSelector := labels.SelectorFromSet(nsSelectorMap)
+
+	logger.Info("Fetched CommonNetworkPolicy", "name", cnp.Name,
+		"nsSelector", nsSelector.String(),
+		"prefix", cnp.Spec.NamePrefix)
+
+	applicableNamespaces := &corev1.NamespaceList{}
+	if err := r.List(ctx, applicableNamespaces); err != nil {
 		logger.Error(err, "unable to list all namespaces")
 		return ctrl.Result{}, err
 	}
-	logger.Info("Fetched all namespaces", "count", len(allNamespaces.Items))
-	excludedNamespaces := make(map[string]bool)
-	for _, ns := range cnp.Spec.ExcludeNamespaces {
-		excludedNamespaces[ns] = true
-	}
-	logger.Info("Excluded namespaces", "count", len(excludedNamespaces))
-	for _, ns := range allNamespaces.Items {
-		if excludedNamespaces[ns.Name] {
-			logger.Info("Excluding namespace", "ns", ns.Name)
-			continue
-		}
-		logger.Info("Including namespace", "ns", ns.Name)
 
+	logger.Info("Fetched namespaces", "count", len(applicableNamespaces.Items))
+
+	for _, ns := range applicableNamespaces.Items {
 		name := cnp.Name
 		if cnp.Spec.NamePrefix != "" {
 			name = cnp.Spec.NamePrefix + "-" + name
@@ -102,6 +103,24 @@ func (r *CommonNetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.
 			},
 			Spec: cnp.Spec.PolicySpec,
 		}
+
+		if !nsSelector.Matches(labels.Set(ns.Labels)) {
+			logger.Info("Skipping namespace", "ns", ns.Name, "reason", "does not match selector")
+
+			// remove managed netpol if exists, as ns is no longer applicable
+			existing := &networkingv1.NetworkPolicy{}
+			err = r.Get(context.TODO(), types.NamespacedName{Name: networkPolicy.Name, Namespace: networkPolicy.Namespace}, existing)
+			if err == nil {
+				logger.Info("Removing NetworkPolicy", "name", networkPolicy.Name, "namespace", networkPolicy.Namespace)
+				err = r.Delete(context.TODO(), existing)
+				if err != nil {
+					logger.Error(err, "Error deleting NetworkPolicy", "name", networkPolicy.Name, "namespace", networkPolicy.Namespace)
+					return ctrl.Result{}, err
+				}
+			}
+			continue
+		}
+		logger.Info("Including namespace", "ns", ns.Name)
 
 		err := r.applyNetworkPolicy(cnp, networkPolicy)
 		if err != nil {
@@ -116,6 +135,7 @@ func (r *CommonNetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.
 func (r *CommonNetworkPolicyReconciler) applyNetworkPolicy(instance *netopv1.CommonNetworkPolicy, networkPolicy *networkingv1.NetworkPolicy) error {
 	err := controllerutil.SetControllerReference(instance, networkPolicy, r.Scheme)
 	if err != nil {
+		fmt.Println("Error setting controller reference:", err)
 		return err
 	}
 
@@ -125,34 +145,22 @@ func (r *CommonNetworkPolicyReconciler) applyNetworkPolicy(instance *netopv1.Com
 		log.Printf("Creating Network Policy %s/%s\n", networkPolicy.Namespace, networkPolicy.Name)
 		err = r.Create(context.TODO(), networkPolicy)
 		if err != nil {
+			fmt.Println("Error creating network policy", err)
 			return err
 		}
 	} else if err != nil {
+		fmt.Println("Error creating network policy", err)
 		return err
-	}
-
-	// updating the status
-	if instance.Status.AppliedNamespacesMap == nil {
-		instance.Status.AppliedNamespacesMap = make(map[string]string)
-	}
-	if found.Name == "" {
-		delete(instance.Status.AppliedNamespacesMap, networkPolicy.Namespace)
-	} else {
-		instance.Status.AppliedNamespacesMap[networkPolicy.Namespace] = found.Name
-	}
-	err = r.Status().Update(context.Background(), instance)
-	if err != nil {
-		return err
-	}
-
-	if !reflect.DeepEqual(networkPolicy.Spec, found.Spec) {
-		log.Printf("Updating Network Policy %s/%s\n", networkPolicy.Namespace, networkPolicy.Name)
+	} else if !reflect.DeepEqual(networkPolicy.Spec, found.Spec) {
+		log.Printf("Network Policy %s/%s out of sync, updating it\n", networkPolicy.Namespace, networkPolicy.Name)
 		found.Spec = networkPolicy.Spec
 		err = r.Update(context.TODO(), found)
 		if err != nil {
+			fmt.Println("Error updating network policy", err)
 			return err
 		}
 	}
+
 	return nil
 }
 

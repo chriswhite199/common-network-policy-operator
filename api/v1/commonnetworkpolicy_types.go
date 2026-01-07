@@ -27,8 +27,8 @@ import (
 // CommonNetworkPolicySpec defines the desired state of CommonNetworkPolicy.
 type CommonNetworkPolicySpec struct {
 	NamePrefix string `json:"namePrefix,omitempty"`
-	// Namespaces to exclude from creation of NetworkPolicy
-	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
+	// The namespace selector to select the namespaces to which the network policy will be applied
+	NamespaceSelector *metav1.LabelSelector `json:"namespaceSelector,omitempty"`
 	// The network policy spec to be applied to the selected namespaces
 	PolicySpec networkingv1.NetworkPolicySpec `json:"policySpec"`
 }
